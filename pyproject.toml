@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "swapstate"
+version = "0.1.0"
+description = "Finds which value caused a failure by swapping values from a passing run into the failing one."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+authors = [{ name = "bekonty" }]
+keywords = ["debugging", "delta-debugging", "pytest", "root-cause", "fault-localization"]
+classifiers = [
+  "Framework :: Pytest",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Debuggers",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.entry-points.pytest11]
+swapstate = "swapstate.pytest_plugin"
+
+[project.urls]
+Homepage = "https://github.com/bekonty/swapstate"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

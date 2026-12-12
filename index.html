@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>swapstate: which value broke it?</title>
+<meta name="description" content="Swap values from a passing run into a failing one until the failure disappears. Runs in your browser.">
+<link rel="icon" href="data:,">
+<style>
+:root { --paper:#eceff0; --card:#fbfcfc; --ink:#182326; --dim:#5b6a6e; --rule:#cdd5d7; --thread:#c3202f; --ok:#14663f;
+  --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace; }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { font-variant-ligatures:none; margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 "Segoe UI", system-ui, sans-serif }
+main { max-width:1120px; margin:0 auto; padding:40px 20px 64px }
+h1 { font-size:clamp(28px,4.5vw,44px); line-height:1.1; margin:0 0 10px; letter-spacing:-.02em; max-width:18ch }
+header p { margin:0 0 24px; max-width:62ch; color:var(--dim) }
+a { color:inherit }
+button, select, input, textarea { font:inherit; color:inherit }
+button { cursor:pointer; border:1px solid var(--ink); background:none; padding:7px 14px; border-radius:3px }
+button.main { background:var(--ink); color:var(--card) }
+button:disabled { opacity:.45; cursor:default }
+:focus-visible { outline:2px solid var(--thread); outline-offset:2px }
+.cases { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px }
+.cases [aria-pressed=true] { background:var(--ink); color:var(--card) }
+.board { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:20px; align-items:start }
+.card { background:var(--card); border:1px solid var(--rule); border-radius:4px }
+.code { position:relative; overflow-x:auto; padding:12px 0; font:14px/24px var(--mono) }
+.row { display:flex; white-space:pre; padding-right:16px; min-width:max-content }
+.row i { font-style:normal; width:74px; flex:none; text-align:right; padding-right:14px; color:var(--dim) }
+.row.hit { background:#c3202f14 }
+.row.now { background:#c3202f2e }
+svg.thread { position:absolute; left:0; top:0; width:44px; pointer-events:none; overflow:visible }
+textarea { width:100%; border:0; background:none; resize:vertical; min-height:320px; padding:12px 16px; font:14px/24px var(--mono); white-space:pre; display:block }
+.runs { display:grid; gap:8px; padding:12px 16px; border-top:1px solid var(--rule) }
+.runs label { display:grid; grid-template-columns:64px 1fr; align-items:center; font-size:14px }
+.runs input { font:14px var(--mono); padding:6px 8px; border:1px solid var(--rule); border-radius:3px; background:#fff; min-width:0 }
+.bar { display:flex; gap:8px; flex-wrap:wrap; padding:12px 16px; border-top:1px solid var(--rule) }
+.side { padding:18px }
+.side h2 { font-size:20px; line-height:1.3; margin:0 0 4px }
+.side h2 code, .chain code { font-family:var(--mono); font-size:.92em }
+.side p { margin:0 0 14px; color:var(--dim); font-size:15px }
+.suspects { list-style:none; margin:0 0 16px; padding:0 }
+.suspects li { border-top:1px solid var(--rule); padding:10px 0; font:14px/1.5 var(--mono); overflow-wrap:anywhere }
+.suspects b { font-weight:600 }
+.suspects span { display:block; font:14px "Segoe UI", system-ui, sans-serif; color:var(--dim) }
+.suspects .guilty { color:var(--thread) }
+.suspects .guilty span { color:var(--ok); font-weight:600 }
+.nav { display:flex; gap:8px; align-items:center }
+.nav output { margin-left:auto; color:var(--dim); font-size:14px }
+.chain { padding:14px 18px; margin-top:20px; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center }
+.chain button { border:0; border-bottom:2px solid transparent; border-radius:0; padding:4px 2px; font-family:var(--mono); font-size:14px }
+.chain [aria-current=step] { border-color:var(--thread); color:var(--thread) }
+.chain s { text-decoration:none; color:var(--thread) }
+footer { margin-top:28px; color:var(--dim); font-size:14px; max-width:72ch }
+@media (max-width:800px) { .board { grid-template-columns:minmax(0,1fr) } main { padding-top:24px } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Which value broke it?</h1>
+  <p>One call works, the other fails. swapstate re-runs the failing call with values taken from the working one. When a swap makes the failure disappear, that value caused it.</p>
+</header>
+<div class="cases" id="cases" role="group" aria-label="Examples"></div>
+<div class="board">
+  <section class="card" aria-label="Code">
+    <div class="code" id="view" tabindex="0"></div>
+    <textarea id="edit" spellcheck="false" aria-label="Python code" hidden></textarea>
+    <div class="runs">
+      <label>Works <input id="good" spellcheck="false"></label>
+      <label>Fails <input id="bad" spellcheck="false"></label>
+    </div>
+    <div class="bar"><button class="main" id="run" disabled>Loading Python</button><button id="toggle">Edit code</button></div>
+  </section>
+  <section class="card side" id="side" aria-live="polite"><h2>Getting Python ready</h2><p>The first load takes a few seconds. After that everything runs on your machine.</p></section>
+</div>
+<nav class="card chain" id="chain" aria-label="Chain of causes" hidden></nav>
+<footer>Based on cause transitions by Holger Cleve and Andreas Zeller (ICSE 2005). Source, tests and limits: <a href="https://github.com/bekonty/swapstate">github.com/bekonty/swapstate</a>.</footer>
+</main>
+<script type="module">
+const CASES = {
+  "Bulk order": {
+    code: `def parse(rows):
+    items = []
+    for row in rows:
+        name, qty, price = row.split(",")
+        items.append((name, int(qty), float(price)))
+    return items
+
+
+def invoice(rows, coupon):
+    items = parse(rows)
+    count = sum(qty for _, qty, _ in items)
+    total = sum(qty * price for _, qty, price in items)
+    rate = 0.1 if coupon else 0
+    if count > 10:
+        rate = rate + 10
+    discount = total * rate
+    due = total - discount
+    assert due >= 0, "negative invoice"
+    return due
+`,
+    good: `invoice(["pen,2,1.5", "book,1,9"], "SALE")`,
+    bad: `invoice(["pen,12,1.5", "book,1,9"], "")`,
+  },
+  "Parcel": {
+    code: `class Parcel:
+    def __init__(self, city):
+        self.city = city
+        self.weight = 0
+        self.price = 0
+        self.shipping = 5
+
+    def add(self, price, weight):
+        self.price += price
+        self.weight += weight
+
+    def rate(self):
+        if self.weight > 20:
+            self.shipping = 20 - self.weight * 2
+
+    def pay(self):
+        self.rate()
+        due = self.price + self.shipping
+        assert due > 0, "nothing to pay"
+
+
+def order(city, items):
+    parcel = Parcel(city)
+    for price, weight in items:
+        parcel.add(price, weight)
+    parcel.pay()
+`,
+    good: `order("Almaty", [(9, 2), (4, 3)])`,
+    bad: `order("Astana", [(9, 2), (4, 30)])`,
+  },
+  "Username": {
+    code: `def username(text):
+    text = text.strip()
+    parts = text.split(" ")
+    first = parts[0].lower()
+    last = parts[-1]
+    return first + "." + last
+
+
+def check(text):
+    assert username(text) == "ada.lovelace"
+`,
+    good: `check("Ada lovelace")`,
+    bad: `check("ada Lovelace ")`,
+  },
+};
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+let py, report, step = 0, source = "";
+
+function showCode() {
+  const links = report?.links ?? [], link = links[step];
+  const tail = report?.last_lines ?? [];
+  const hit = new Set((report?.lines ?? []).map(l => l[1]));
+  const now = new Set((link?.lines ?? []).map(l => l[1]));
+  $("view").innerHTML = source.replace(/\n$/, "").split("\n").map((text, i) =>
+    `<div class="row ${hit.has(i + 1) ? "hit" : ""} ${now.has(i + 1) ? "now" : ""}"><i>${i + 1}</i>${esc(text) || " "}</div>`).join("");
+  if (!links.length) return;
+  // The thread visits the line where each cause was caught, up to the current step.
+  const last = step === links.length - 1;
+  const stops = links.slice(0, step + 1).map(l => l.at[1]).concat(last ? tail.map(l => l[1]) : []);
+  const at = stops.filter((n, i) => n !== stops[i - 1]).map((n, i) => [i % 2 ? 34 : 14, 12 + (n - 1) * 24 + 12]);
+  const path = at.map(([x, y], i) => (i ? `Q ${(x + at[i - 1][0]) / 2} ${(y + at[i - 1][1]) / 2 + 8} ${x} ${y}` : `M ${x} ${y}`)).join(" ");
+  $("view").insertAdjacentHTML("beforeend", `<svg class="thread" height="${$("view").scrollHeight - 24}" aria-hidden="true">
+    <path d="${path}" fill="none" stroke="#c3202f" stroke-width="1.6"/>${at.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="#c3202f"/>`).join("")}</svg>`);
+}
+
+function showStep(n) {
+  step = n;
+  showCode();
+  const link = report.links[n], end = n === report.links.length - 1;
+  const names = link.cause.map(c => `<code>${esc(c)}</code>`).join(" and ");
+  const moved = [...new Set(link.lines.map(l => l[1]))];
+  const verdict = { pass: "with this value the failure is gone", fail: "still fails", other: "fails in a different way" };
+  $("side").innerHTML = `<h2>${n ? "Now it is" : "It starts with"} ${names}</h2>
+    <p>${moved.length ? `The failure moved here on line ${moved.join(", ")}.` : "Every variable that differs between the two calls was swapped, one at a time."}</p>
+    <ul class="suspects">${link.suspects.map(s => `<li class="${link.cause.includes(s.name) ? "guilty" : ""}"><b>${esc(s.name)}</b><br>${esc(s.bad)} → ${esc(s.good)}<span>${verdict[s.outcome]}</span></li>`).join("")}</ul>
+    <div class="nav"><button id="prev" ${n ? "" : "disabled"}>Back</button><button class="main" id="next" ${end ? "disabled" : ""}>Next cause</button>
+    <output>${report.runs} runs</output></div>`;
+  $("prev").onclick = () => showStep(n - 1);
+  $("next").onclick = () => showStep(n + 1);
+  $("chain").hidden = false;
+  $("chain").innerHTML = report.links.map((l, i) =>
+    `<button data-i="${i}" ${i === n ? 'aria-current="step"' : ""}>${esc(l.cause.join(" + "))}</button><s aria-hidden="true">→</s>`).join("") + `<code>${esc(report.failure)}</code>`;
+  for (const b of $("chain").querySelectorAll("button")) b.onclick = () => showStep(+b.dataset.i);
+}
+
+function say(title, text) {
+  $("side").innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p>`;
+  $("chain").hidden = true;
+}
+
+function editing(on) {
+  $("edit").hidden = !on;
+  $("view").hidden = on;
+  $("toggle").textContent = on ? "Cancel" : "Edit code";
+  if (on) { $("edit").value = source; $("edit").focus(); }
+}
+
+async function run() {
+  if (!$("edit").hidden) { source = $("edit").value; editing(false); }
+  report = null;
+  showCode();
+  say("Swapping values", "Re-running the failing call.");
+  await new Promise(r => setTimeout(r, 30));
+  const answer = JSON.parse(py.globals.get("investigate")(source, $("good").value, $("bad").value));
+  if (answer.error) return say(answer.title, answer.error);
+  report = answer;
+  showStep(0);
+}
+
+function open(name) {
+  const c = CASES[name];
+  source = c.code; $("good").value = c.good; $("bad").value = c.bad;
+  editing(false);
+  for (const b of $("cases").children) b.setAttribute("aria-pressed", b.textContent === name);
+  report = null;
+  showCode();
+  if (py) run();
+}
+
+for (const name in CASES) {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => open(name);
+  $("cases").append(b);
+}
+$("toggle").onclick = () => editing($("edit").hidden);
+$("run").onclick = run;
+open("Bulk order");
+
+try {
+  const { loadPyodide } = await import("https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodide.mjs");
+  const loading = await loadPyodide();
+  const core = await fetch("src/swapstate/core.py");
+  if (!core.ok) throw new Error("core.py not found");
+  loading.FS.mkdirTree("/lib/app/swapstate");
+  loading.FS.writeFile("/lib/app/swapstate/core.py", await core.text());
+  loading.FS.writeFile("/lib/app/swapstate/__init__.py", "");
+  loading.runPython(`
+import json, sys
+sys.path.insert(0, "/lib/app")
+from swapstate.core import NoVerdict, explain
+
+def investigate(source, good, bad):
+    try:
+        space = {"__name__": "case"}
+        exec(compile(source, "case.py", "exec"), space)
+        good, bad = compile(good, "<works>", "eval"), compile(bad, "<fails>", "eval")
+        report = explain(lambda: eval(good, space), lambda: eval(bad, space), max_steps=20000)
+        return json.dumps(report.to_dict())
+    except NoVerdict as e:
+        text = str(e)
+        return json.dumps({"title": "No verdict", "error": text[:1].upper() + text[1:] + "."})
+    except Exception as e:
+        return json.dumps({"title": "The code did not load", "error": f"{type(e).__name__}: {e}"})
+`);
+  py = loading;
+  $("run").disabled = false;
+  $("run").textContent = "Find the cause";
+  run();
+} catch (e) {
+  $("run").textContent = "Python did not load";
+  say("Python did not load", "Check your connection and reload the page. (" + e.message + ")");
+}
+</script>
+</body>
+</html>
